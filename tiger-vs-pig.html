@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tiger vs Pig King</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const W = 1280, H = 720, FPS = 60, DURATION = 12;
+const canvas = document.getElementById('c');
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const clamp = (v,lo,hi) => Math.max(lo,Math.min(hi,v));
+const prog  = (t,s,e) => clamp((t-s)/(e-s),0,1);
+const lerp  = (a,b,p) => a + (b-a)*p;
+
+const ease = {
+  out3:  t => 1 - Math.pow(1-t,3),
+  in2:   t => t*t,
+  io2:   t => t<.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2,
+  outEl: t => { if(!t||t===1)return t; return Math.pow(2,-10*t)*Math.sin((t*10-.75)*(2*Math.PI/3))+1; },
+  shake: t => Math.sin(t*Math.PI*8)*Math.exp(-t*5),
+};
+
+// ── Background: jungle arena ─────────────────────────────────────────────────
+function drawBG(t) {
+  // Sky gradient — dusk
+  const sky = ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#1a0a2e');
+  sky.addColorStop(.5,'#2d1b4e');
+  sky.addColorStop(1,'#1a3a1a');
+  ctx.fillStyle = sky; ctx.fillRect(0,0,W,H);
+
+  // Moon
+  ctx.save();
+  ctx.shadowColor = '#fffde7'; ctx.shadowBlur = 40;
+  ctx.beginPath(); ctx.arc(W-120, 90, 50, 0, Math.PI*2);
+  ctx.fillStyle = '#fffde7'; ctx.fill();
+  ctx.restore();
+
+  // Stars
+  ctx.save();
+  for(let i=0;i<60;i++){
+    const sx = ((i*137+73)%W);
+    const sy = ((i*97+11)%(H*.45));
+    const sr = .5 + (i%3)*.5;
+    const sa = .4 + .5*Math.abs(Math.sin(t*1.5 + i));
+    ctx.beginPath(); ctx.arc(sx,sy,sr,0,Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,220,${sa})`; ctx.fill();
+  }
+  ctx.restore();
+
+  // Ground
+  const ground = ctx.createLinearGradient(0, H*.65, 0, H);
+  ground.addColorStop(0, '#2d4a1e');
+  ground.addColorStop(1, '#1a2e10');
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, H*.65, W, H*.35);
+
+  // Ground line highlight
+  ctx.save();
+  ctx.strokeStyle = '#4a7a2a'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, H*.65); ctx.lineTo(W, H*.65); ctx.stroke();
+  ctx.restore();
+
+  // Trees left
+  drawTree(ctx, 60,  H*.65, 100, 220, t);
+  drawTree(ctx, 140, H*.65, 80,  180, t);
+  // Trees right
+  drawTree(ctx, W-60,  H*.65, 100, 220, t);
+  drawTree(ctx, W-150, H*.65, 85,  190, t);
+
+  // Torch lights
+  drawTorch(ctx, 300, H*.64, t, 0);
+  drawTorch(ctx, W-300, H*.64, t, 1.2);
+
+  // Arena ground dust particles
+  for(let i=0;i<8;i++){
+    const dx = 300 + ((i*83+t*20)%680);
+    const dy = H*.67 + (i%3)*8;
+    const da = .08 + .06*Math.sin(t*2+i);
+    ctx.beginPath(); ctx.arc(dx,dy,2+i%3,0,Math.PI*2);
+    ctx.fillStyle = `rgba(200,180,120,${da})`; ctx.fill();
+  }
+}
+
+function drawTree(ctx, x, groundY, trunkW, trunkH, t) {
+  ctx.save();
+  // Trunk
+  ctx.fillStyle = '#3d2008';
+  ctx.fillRect(x - trunkW*.15, groundY - trunkH, trunkW*.3, trunkH);
+  // Foliage layers
+  const sway = Math.sin(t*1.2 + x*.01) * 3;
+  for(let layer=0; layer<3; layer++){
+    const ly = groundY - trunkH - layer*45 + sway*(layer+1)*.3;
+    const lw = trunkW * (1.1 - layer*.25);
+    ctx.beginPath();
+    ctx.moveTo(x, ly - lw*.8);
+    ctx.lineTo(x + lw*.6, ly + 20);
+    ctx.lineTo(x - lw*.6, ly + 20);
+    ctx.closePath();
+    ctx.fillStyle = layer===0 ? '#1a4a10' : layer===1 ? '#1f5a14' : '#256b18';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawTorch(ctx, x, y, t, phase) {
+  ctx.save();
+  // Pole
+  ctx.fillStyle = '#5a3a10';
+  ctx.fillRect(x-4, y-80, 8, 80);
+  // Flame
+  const flicker = .8 + .2*Math.sin(t*12+phase);
+  for(let f=0;f<6;f++){
+    const fh = (40+f*4)*flicker;
+    const fw = (14-f*1.5)*flicker;
+    const alpha = (.8-f*.12)*flicker;
+    const hue = f<3 ? 30 : 45;
+    ctx.beginPath();
+    ctx.ellipse(x, y-80-f*6, fw*.5, fh*.3, 0, 0, Math.PI*2);
+    ctx.fillStyle = `hsla(${hue},100%,${50+f*5}%,${alpha})`;
+    ctx.fill();
+  }
+  // Glow
+  const grd = ctx.createRadialGradient(x,y-80,2,x,y-80,80*flicker);
+  grd.addColorStop(0,`rgba(255,160,30,${.25*flicker})`);
+  grd.addColorStop(1,'rgba(255,160,30,0)');
+  ctx.fillStyle = grd; ctx.fillRect(x-80,y-160,160,160);
+  ctx.restore();
+}
+
+// ── HUD / labels ─────────────────────────────────────────────────────────────
+function drawHUD(t, tigerHP, pigHP) {
+  // Tiger HP bar
+  drawHPBar(ctx, 60, 30, 300, 28, tigerHP, '#ff6b35', '#ff3300', '🐯 HỔ VƯƠNG', 'left');
+  // Pig HP bar
+  drawHPBar(ctx, W-360, 30, 300, 28, pigHP, '#c084fc', '#9333ea', '🐷 HEO ĐẠI VƯƠNG', 'right');
+
+  // VS badge
+  if(t < 2) {
+    const p = prog(t,0,1);
+    ctx.save();
+    ctx.globalAlpha = ease.outEl(p);
+    ctx.font = `bold ${80 + 20*(1-p)}px serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#ff0'; ctx.shadowBlur = 30;
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('VS', W/2, H/2);
+    ctx.restore();
+  }
+}
+
+function drawHPBar(ctx, x, y, w, h, pct, col1, col2, label, align) {
+  ctx.save();
+  // Background
+  ctx.fillStyle = 'rgba(0,0,0,.7)';
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,8); ctx.fill();
+  // Bar
+  const bw = Math.max(0, (w-4)*pct);
+  const grad = ctx.createLinearGradient(x,0,x+w,0);
+  grad.addColorStop(0, col1); grad.addColorStop(1, col2);
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.roundRect(x+2,y+2,bw,h-4,6); ctx.fill();
+  // Border
+  ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,8); ctx.stroke();
+  // Label
+  ctx.font = 'bold 13px system-ui';
+  ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = align === 'left' ? 'left' : 'right';
+  const lx = align==='left' ? x+6 : x+w-6;
+  ctx.fillText(label, lx, y+h+14);
+  ctx.restore();
+}
+
+// ── Draw Tiger ───────────────────────────────────────────────────────────────
+function drawTiger(ctx, cx, cy, scale, facing, action, phase, t) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(facing * scale, scale);
+
+  const bounce = action==='idle' ? Math.sin(t*4)*.02 : 0;
+  ctx.scale(1, 1+bounce);
+
+  // Shadow
+  ctx.save();
+  ctx.scale(1, .15); ctx.translate(0, -10);
+  ctx.beginPath(); ctx.ellipse(0, 0, 55, 25, 0, 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+  ctx.restore();
+
+  // Tail
+  ctx.save();
+  const tailSwing = Math.sin(t*3)*25 + (action==='attack'? phase*-40 : 0);
+  ctx.translate(-55, -40);
+  ctx.rotate((tailSwing-20)*Math.PI/180);
+  ctx.strokeStyle = '#d97706'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0,0); ctx.quadraticCurveTo(-30,-20,-20,-50);
+  ctx.stroke();
+  // Tail tip stripes
+  ctx.strokeStyle = '#78350f'; ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.moveTo(-15,-42); ctx.lineTo(-20,-50); ctx.stroke();
+  ctx.restore();
+
+  // Body
+  ctx.beginPath();
+  ctx.ellipse(0, -40, 42, 32, 0, 0, Math.PI*2);
+  ctx.fillStyle = '#d97706'; ctx.fill();
+
+  // Body stripes
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = '#78350f'; ctx.lineWidth = 7;
+  for(let s=-1;s<=1;s++){
+    ctx.beginPath();
+    ctx.moveTo(s*20-5, -72); ctx.lineTo(s*20+5, -8);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Hind legs
+  for(const lx of [-20, 20]) {
+    ctx.beginPath();
+    ctx.ellipse(lx, -12, 10, 20, 0, 0, Math.PI*2);
+    ctx.fillStyle = '#b45309'; ctx.fill();
+  }
+
+  // Front legs / arms
+  const punchL = action==='attack' && phase > .3 ? ease.out3(clamp((phase-.3)/.4,0,1)) : 0;
+  const punchR = action==='attack' && phase > .5 ? ease.out3(clamp((phase-.5)/.4,0,1)) : 0;
+
+  drawArm(ctx, -30, -55, punchL, 1,  t, '#d97706', '#b45309');
+  drawArm(ctx,  30, -55, punchR, -1, t, '#d97706', '#b45309');
+
+  // Head
+  const headBob = action==='attack' ? phase*8 : 0;
+  ctx.save();
+  ctx.translate(0, headBob);
+
+  // Neck
+  ctx.beginPath(); ctx.ellipse(0,-68,18,16,0,0,Math.PI*2);
+  ctx.fillStyle = '#d97706'; ctx.fill();
+
+  // Head circle
+  ctx.beginPath(); ctx.ellipse(0,-90,36,32,0,0,Math.PI*2);
+  ctx.fillStyle = '#d97706'; ctx.fill();
+
+  // Ears
+  for(const ex of [-28,28]){
+    ctx.beginPath();
+    ctx.moveTo(ex,-112); ctx.lineTo(ex-10*(ex<0?-1:1),-100); ctx.lineTo(ex+10*(ex<0?-1:1),-100);
+    ctx.closePath(); ctx.fillStyle = '#d97706'; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(ex,-108); ctx.lineTo(ex-5*(ex<0?-1:1),-102); ctx.lineTo(ex+5*(ex<0?-1:1),-102);
+    ctx.closePath(); ctx.fillStyle = '#fda4af'; ctx.fill();
+  }
+
+  // Face white area
+  ctx.beginPath(); ctx.ellipse(0,-86,22,20,0,0,Math.PI*2);
+  ctx.fillStyle = '#fef3c7'; ctx.fill();
+
+  // Eyes
+  const eyeW = action==='attack' ? 1.3 : 1;
+  for(const ex of [-13,13]){
+    ctx.beginPath(); ctx.arc(ex,-92,8*eyeW,0,Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(ex,-92,5*eyeW,0,Math.PI*2);
+    ctx.fillStyle = action==='attack' ? '#dc2626' : '#1e3a5f'; ctx.fill();
+    ctx.beginPath(); ctx.arc(ex+2,-93,2,0,Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+  }
+
+  // Eyebrows (fierce when attacking)
+  ctx.strokeStyle = '#78350f'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  const browTilt = action==='attack' ? .4 : .15;
+  ctx.beginPath(); ctx.moveTo(-21,-101); ctx.lineTo(-6,-99+browTilt*8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(21,-101); ctx.lineTo(6,-99+browTilt*8); ctx.stroke();
+
+  // Nose
+  ctx.beginPath(); ctx.ellipse(0,-82,8,5,0,0,Math.PI*2);
+  ctx.fillStyle = '#f97316'; ctx.fill();
+  ctx.beginPath(); ctx.arc(0,-82,2.5,0,Math.PI*2);
+  ctx.fillStyle = '#78350f'; ctx.fill();
+
+  // Mouth
+  const mouthOpen = action==='attack' ? clamp(phase*3,0,1) : 0;
+  ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-8,-76); ctx.quadraticCurveTo(0,-70+mouthOpen*12,8,-76); ctx.stroke();
+  if(mouthOpen > .3){
+    ctx.beginPath(); ctx.arc(0,-72,8*mouthOpen,0,Math.PI);
+    ctx.fillStyle = '#dc2626'; ctx.fill();
+    // Fangs
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(-5,-72); ctx.lineTo(-3,-72+6*mouthOpen); ctx.lineTo(-1,-72); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(5,-72); ctx.lineTo(3,-72+6*mouthOpen); ctx.lineTo(1,-72); ctx.closePath(); ctx.fill();
+  }
+
+  // Whiskers
+  ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.5;
+  for(const [wx,wy,wa] of [[-12,-82,-15],[-12,-78,-5],[12,-82,15],[12,-78,5]]){
+    ctx.save(); ctx.translate(wx,wy); ctx.rotate(wa*Math.PI/180);
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(facing*-25,0); ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore(); // head
+  ctx.restore(); // whole tiger
+}
+
+function drawArm(ctx, ox, oy, punch, dir, t, col, dark) {
+  const idleSwing = Math.sin(t*4+dir)*8;
+  const angle = punch > 0 ? lerp(idleSwing, dir*70, punch) : idleSwing;
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.rotate(angle*Math.PI/180);
+  ctx.beginPath(); ctx.ellipse(0,16,10,22,0,0,Math.PI*2);
+  ctx.fillStyle = col; ctx.fill();
+  // Paw
+  ctx.beginPath(); ctx.arc(0,36,12,0,Math.PI*2);
+  ctx.fillStyle = dark; ctx.fill();
+  // Claws when punching
+  if(punch > .5){
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    for(let c=-1;c<=1;c++){
+      ctx.beginPath(); ctx.moveTo(c*5,44); ctx.lineTo(c*7,52); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// ── Draw Pig ─────────────────────────────────────────────────────────────────
+function drawPig(ctx, cx, cy, scale, facing, action, phase, t) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(facing * scale, scale);
+
+  const bounce = action==='idle' ? Math.sin(t*3.5+1)*.02 : 0;
+  ctx.scale(1, 1+bounce);
+
+  // Shadow
+  ctx.save();
+  ctx.scale(1,.15); ctx.translate(0,-10);
+  ctx.beginPath(); ctx.ellipse(0,0,65,30,0,0,Math.PI*2);
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+  ctx.restore();
+
+  // Cape (đại vương)
+  ctx.save();
+  const capeSway = Math.sin(t*2.5)*5;
+  ctx.translate(0,-45);
+  ctx.rotate((capeSway-5)*Math.PI/180);
+  ctx.beginPath();
+  ctx.moveTo(-10,0); ctx.lineTo(-40,60); ctx.lineTo(10,65); ctx.lineTo(15,0);
+  ctx.closePath();
+  ctx.fillStyle = '#dc2626'; ctx.fill();
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+
+  // Body (round & fat)
+  ctx.beginPath(); ctx.ellipse(0,-40,52,42,0,0,Math.PI*2);
+  ctx.fillStyle = '#f9a8d4'; ctx.fill();
+  ctx.strokeStyle = '#ec4899'; ctx.lineWidth = 2; ctx.stroke();
+
+  // Belly
+  ctx.beginPath(); ctx.ellipse(5,-38,32,28,0,0,Math.PI*2);
+  ctx.fillStyle = '#fce7f3'; ctx.fill();
+
+  // Legs
+  for(const lx of [-22,22]){
+    const legSway = action==='idle' ? Math.sin(t*4+(lx>0?1:0))*.1 : 0;
+    ctx.save(); ctx.translate(lx,-12); ctx.rotate(legSway);
+    ctx.beginPath(); ctx.ellipse(0,10,12,22,0,0,Math.PI*2);
+    ctx.fillStyle = '#f9a8d4'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0,30,13,10,0,0,Math.PI*2);
+    ctx.fillStyle = '#ec4899'; ctx.fill(); // hoof
+    ctx.restore();
+  }
+
+  // Arms
+  const punchL2 = action==='attack' && phase>.2 ? ease.out3(clamp((phase-.2)/.5,0,1)) : 0;
+  const punchR2 = action==='attack' && phase>.45 ? ease.out3(clamp((phase-.45)/.4,0,1)) : 0;
+  drawPigArm(ctx, -38,-52, punchL2,  1, t);
+  drawPigArm(ctx,  38,-52, punchR2, -1, t);
+
+  // Crown (vương miện)
+  ctx.save();
+  ctx.translate(0,-10);
+  const crownBob = Math.sin(t*3)*.5;
+  // Head
+  ctx.beginPath(); ctx.ellipse(0,-78,38,34,0,0,Math.PI*2);
+  ctx.fillStyle = '#f9a8d4'; ctx.fill();
+  ctx.strokeStyle = '#ec4899'; ctx.lineWidth = 2; ctx.stroke();
+
+  // Crown
+  ctx.save(); ctx.translate(0,-108+crownBob);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.moveTo(-28,0); ctx.lineTo(-28,-10);
+  ctx.lineTo(-18,-22); ctx.lineTo(-10,-10);
+  ctx.lineTo(0,-28); ctx.lineTo(10,-10);
+  ctx.lineTo(18,-22); ctx.lineTo(28,-10); ctx.lineTo(28,0); ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#d97706'; ctx.lineWidth = 1.5; ctx.stroke();
+  // Jewels
+  for(const [jx,jc] of [[-14,-14,'#dc2626'],[0,-20,'#3b82f6'],[14,-14,'#10b981']]){
+    ctx.beginPath(); ctx.arc(jx,jc,4,0,Math.PI*2);
+    ctx.fillStyle = jc; ctx.fill();
+  }
+  ctx.restore();
+
+  // Cheeks
+  for(const ex of [-22,22]){
+    ctx.beginPath(); ctx.ellipse(ex,-74,12,8,0,0,Math.PI*2);
+    ctx.fillStyle = 'rgba(236,72,153,.4)'; ctx.fill();
+  }
+
+  // Ears
+  for(const ex of [-32,32]){
+    ctx.beginPath(); ctx.ellipse(ex,-100,14,12,ex<0?-.4:.4,0,Math.PI*2);
+    ctx.fillStyle = '#f9a8d4'; ctx.fill();
+    ctx.strokeStyle = '#ec4899'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(ex,-100,8,7,ex<0?-.4:.4,0,Math.PI*2);
+    ctx.fillStyle = '#fce7f3'; ctx.fill();
+  }
+
+  // Eyes
+  for(const ex of [-14,14]){
+    ctx.beginPath(); ctx.arc(ex,-82,9,0,Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(ex,-82,6,0,Math.PI*2);
+    ctx.fillStyle = action==='attack' ? '#7c3aed' : '#1a1a2e'; ctx.fill();
+    ctx.beginPath(); ctx.arc(ex+2,-84,2.5,0,Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+  }
+
+  // Eyebrows
+  ctx.strokeStyle = '#be185d'; ctx.lineWidth = 3; ctx.lineCap='round';
+  const pigBrow = action==='attack' ? -.3 : .1;
+  ctx.beginPath(); ctx.moveTo(-22,-92); ctx.lineTo(-8,-90-pigBrow*8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(22,-92); ctx.lineTo(8,-90-pigBrow*8); ctx.stroke();
+
+  // Snout
+  ctx.beginPath(); ctx.ellipse(0,-68,16,12,0,0,Math.PI*2);
+  ctx.fillStyle = '#ec4899'; ctx.fill();
+  ctx.strokeStyle = '#be185d'; ctx.lineWidth = 1.5; ctx.stroke();
+  for(const nx of [-6,6]){
+    ctx.beginPath(); ctx.ellipse(nx,-68,4,3,0,0,Math.PI*2);
+    ctx.fillStyle = '#be185d'; ctx.fill();
+  }
+
+  // Mouth
+  const pigMouth = action==='attack' ? clamp(phase*2.5,0,1) : 0;
+  ctx.strokeStyle = '#be185d'; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-10,-57); ctx.quadraticCurveTo(0,-52+pigMouth*8,10,-57); ctx.stroke();
+  if(pigMouth>.4){
+    ctx.beginPath(); ctx.arc(0,-54,7*pigMouth,0,Math.PI);
+    ctx.fillStyle = '#be185d'; ctx.fill();
+  }
+
+  ctx.restore(); // head+crown
+  ctx.restore(); // whole pig
+}
+
+function drawPigArm(ctx, ox, oy, punch, dir, t) {
+  const idleSwing = Math.sin(t*3.5+dir)*6;
+  const angle = punch > 0 ? lerp(idleSwing, dir*65, punch) : idleSwing;
+  ctx.save(); ctx.translate(ox,oy); ctx.rotate(angle*Math.PI/180);
+  ctx.beginPath(); ctx.ellipse(0,14,11,20,0,0,Math.PI*2);
+  ctx.fillStyle = '#f9a8d4'; ctx.fill();
+  ctx.beginPath(); ctx.arc(0,32,13,0,Math.PI*2);
+  ctx.fillStyle = '#ec4899'; ctx.fill();
+  ctx.restore();
+}
+
+// ── Impact effects ───────────────────────────────────────────────────────────
+function drawHit(ctx, x, y, power, t) {
+  ctx.save();
+  const r = 50 * power;
+  const alpha = clamp(1 - t/0.4, 0, 1);
+  // Shockwave ring
+  ctx.beginPath(); ctx.arc(x, y, r * (1+t*3), 0, Math.PI*2);
+  ctx.strokeStyle = `rgba(255,200,0,${alpha*.7})`; ctx.lineWidth = 4;
+  ctx.stroke();
+  // Star burst
+  for(let i=0;i<8;i++){
+    const angle = i/8 * Math.PI*2;
+    const len = r + t*120;
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    ctx.lineTo(x+Math.cos(angle)*len, y+Math.sin(angle)*len);
+    ctx.strokeStyle = `rgba(255,160,0,${alpha*.5})`; ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  // Center flash
+  const grd = ctx.createRadialGradient(x,y,0,x,y,r*.8);
+  grd.addColorStop(0,`rgba(255,255,200,${alpha*.9})`);
+  grd.addColorStop(1,'rgba(255,160,0,0)');
+  ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(x,y,r*.8,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawStars(ctx, x, y, t) {
+  ctx.save();
+  const alpha = clamp(1 - t/1.5, 0, 1);
+  for(let i=0;i<5;i++){
+    const angle = (i/5)*Math.PI*2 + t*3;
+    const dist = 40 + t*20;
+    const sx = x + Math.cos(angle)*dist;
+    const sy = y - 30 + Math.sin(angle)*dist*.4;
+    ctx.font = '24px serif';
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⭐', sx, sy);
+  }
+  ctx.restore();
+}
+
+function drawSmokeCloud(ctx, x, y, t) {
+  for(let i=0;i<6;i++){
+    const sr = (20 + i*15) * (1+t*2);
+    const alpha = clamp(.4-t*.3-i*.05, 0, .4);
+    const dx = (i%3-1)*40*t;
+    const dy = -t*60-i*10;
+    ctx.beginPath(); ctx.arc(x+dx, y+dy, sr, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(200,200,200,${alpha})`; ctx.fill();
+  }
+}
+
+function drawBigText(ctx, text, x, y, scale, alpha, color1, color2) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `bold ${80*scale}px serif`;
+  ctx.shadowColor = color1; ctx.shadowBlur = 30;
+  const tg = ctx.createLinearGradient(x-200,y,x+200,y);
+  tg.addColorStop(0, color1); tg.addColorStop(1, color2);
+  ctx.fillStyle = tg;
+  ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.lineWidth = 6;
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+// ── Dust / debris particles ──────────────────────────────────────────────────
+const dustParticles = [];
+function spawnDust(x, y, count, col) {
+  for(let i=0;i<count;i++){
+    const angle = Math.random()*Math.PI*2;
+    const speed = 2 + Math.random()*6;
+    dustParticles.push({ x, y, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed-3,
+      life:1, maxLife:1, r:3+Math.random()*5, col });
+  }
+}
+function updateDust(dt) {
+  for(let i=dustParticles.length-1;i>=0;i--){
+    const p = dustParticles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += .15; p.life -= dt;
+    if(p.life<=0) dustParticles.splice(i,1);
+  }
+}
+function drawDust() {
+  for(const p of dustParticles){
+    const a = clamp(p.life/p.maxLife, 0, 1);
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+    ctx.fillStyle = `${p.col.slice(0,-2)}${a.toFixed(2)})`; ctx.fill();
+  }
+}
+
+// ── Main scene state machine ──────────────────────────────────────────────────
+let prevT = 0;
+// Hit events [time, x, y, power]
+const hits = [
+  [3.5, W/2+80, H*.55, 1.0],  // tiger hits pig
+  [4.8, W/2-80, H*.55, 0.8],  // pig hits tiger
+  [6.0, W/2+60, H*.55, 1.2],  // tiger big hit
+  [7.2, W/2+80, H*.55, 0.9],  // tiger combo
+  [8.4, W/2+80, H*.55, 1.5],  // tiger final blow
+];
+const dustEvents = [
+  [3.5, W/2+80, H*.65, 'rgba(200,180,120,'],
+  [4.8, W/2-80, H*.65, 'rgba(200,180,120,'],
+  [6.0, W/2+60, H*.65, 'rgba(200,180,120,'],
+  [8.4, W/2+80, H*.65, 'rgba(200,180,120,'],
+];
+const dustDone = new Set();
+
+function render(t) {
+  const dt = t - prevT; prevT = t;
+
+  // Spawn dust on events
+  for(const [i,[et,ex,ey,ec]] of dustEvents.entries()){
+    if(!dustDone.has(i) && t>=et && t<et+.1){
+      spawnDust(ex,ey,20,ec); dustDone.add(i);
+    }
+  }
+  updateDust(dt > 0 ? dt : 1/FPS);
+
+  // ── HP curves ──────────────────────────────────────────────────────────────
+  // Pig loses HP as tiger hits; tiger loses a bit when pig hits
+  const tigerHP = clamp(1 - prog(t,4.8,5.3)*.15 - prog(t,5.0,5.5)*.05, 0, 1);
+  const pigHP   = clamp(1 - prog(t,3.5,4.0)*.3 - prog(t,6.0,6.5)*.3 - prog(t,8.4,9.0)*.4, 0, 1);
+
+  // Camera shake on big hits
+  let shakeX = 0, shakeY = 0;
+  for(const [ht,hx,hy,hp] of hits){
+    const dt2 = t - ht;
+    if(dt2>0 && dt2<.5){
+      const s = ease.shake(dt2/.5) * hp * 12;
+      shakeX += s * (Math.random()-.5);
+      shakeY += s * (Math.random()-.5);
+    }
+  }
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
+
+  drawBG(t);
+
+  // ── Character positions & states ──────────────────────────────────────────
+  // Phase timeline:
+  // 0–1.5s:  intro — both walk in from sides
+  // 1.5–2s:  face off — stop center, stare
+  // 2–3s:    idle taunting
+  // 3–4s:    tiger attacks round 1
+  // 4–5s:    pig counter-attack
+  // 5–7s:    tiger combo
+  // 7–9s:    tiger final blow, pig flies back
+  // 9–11s:   pig KO, tiger victory
+  // 11–12s:  END title
+
+  // Tiger
+  const tigerBaseX = 300;
+  const tigerFightX = W/2 - 110;
+  let tigerX, tigerAction='idle', tigerPhase=0, tigerFacing=1;
+
+  if(t < 1.5){
+    tigerX = lerp(-80, tigerFightX, ease.out3(prog(t,0,1.5)));
+  } else if(t < 2){
+    tigerX = tigerFightX;
+  } else if(t < 3){
+    tigerX = tigerFightX + Math.sin(t*2)*5;
+    tigerAction = 'idle';
+  } else if(t < 4){
+    // Tiger attacks: lunge forward
+    const lunge = ease.out3(prog(t,3,3.4)) - ease.out3(prog(t,3.6,4))*0.7;
+    tigerX = tigerFightX + lunge*80;
+    tigerAction = 'attack'; tigerPhase = prog(t,3,4);
+  } else if(t < 5){
+    tigerX = tigerFightX - ease.shake(prog(t,4.8,5))*20;
+    tigerAction = 'idle';
+  } else if(t < 7){
+    // combo
+    const lunge2 = ease.out3(prog(t,5,5.4)) + ease.out3(prog(t,6,6.4))*.8;
+    tigerX = tigerFightX + lunge2*60;
+    tigerAction = 'attack'; tigerPhase = prog(t,5,7);
+  } else if(t < 9){
+    // big final
+    const lunge3 = ease.outEl(prog(t,8,8.5))*.8;
+    tigerX = tigerFightX + lunge3*100;
+    tigerAction = 'attack'; tigerPhase = prog(t,8,9);
+  } else {
+    tigerX = tigerFightX - 20;
+    tigerAction = 'idle';
+  }
+
+  // Pig
+  const pigBaseX = W - 300;
+  const pigFightX = W/2 + 110;
+  let pigX, pigAction='idle', pigPhase=0, pigFacing=-1;
+  let pigY = 0;
+
+  if(t < 1.5){
+    pigX = lerp(W+80, pigFightX, ease.out3(prog(t,0,1.5)));
+  } else if(t < 3.5){
+    pigX = pigFightX + Math.sin(t*2.5)*4;
+    pigAction = 'idle';
+  } else if(t < 4){
+    // pig knocked back after tiger hit 1
+    pigX = pigFightX + ease.shake(prog(t,3.5,4))*30;
+    pigAction = 'idle';
+  } else if(t < 5){
+    // pig counter attack
+    const lunge = ease.out3(prog(t,4,4.4)) - ease.out3(prog(t,4.6,5))*.8;
+    pigX = pigFightX - lunge*70;
+    pigAction = 'attack'; pigPhase = prog(t,4,5);
+  } else if(t < 7.5){
+    pigX = pigFightX + ease.shake(prog(t,6,6.4))*40;
+    pigAction = 'idle';
+  } else if(t < 9){
+    // pig flies back KO
+    const fly = ease.in2(prog(t,8.4,9));
+    pigX = pigFightX + fly * 220;
+    pigY = -Math.sin(prog(t,8.4,9)*Math.PI)*80;
+    pigAction = 'idle';
+  } else {
+    // pig lying down — shift right + rotate implied by pigY offset
+    pigX = pigFightX + 230;
+    pigY = 0;
+    pigAction = 'idle';
+  }
+
+  const groundY = H * .65;
+
+  // Draw pig (behind tiger in some phases, adjust order)
+  drawPig(ctx, pigX, groundY + pigY, 1.1, pigFacing, pigAction, pigPhase, t);
+  drawTiger(ctx, tigerX, groundY, 1.1, tigerFacing, tigerAction, tigerPhase, t);
+
+  // ── Hit effects ────────────────────────────────────────────────────────────
+  for(const [ht,hx,hy,hp] of hits){
+    const dt2 = t - ht;
+    if(dt2>0 && dt2<.6){
+      drawHit(ctx, hx, hy, hp, dt2);
+    }
+  }
+
+  // Stars over pig when stunned
+  if(t>3.5 && t<4.3) drawStars(ctx, pigX, groundY-120, t-3.5);
+  if(t>6.0 && t<7.0) drawStars(ctx, pigX, groundY-120, t-6.0);
+  if(t>8.4)          drawStars(ctx, pigX+200, groundY-100, t-8.4);
+
+  // Smoke when pig hits ground
+  if(t>8.5 && t<10) drawSmokeCloud(ctx, pigX, groundY+pigY-20, t-8.5);
+
+  drawDust();
+
+  // ── Text events ────────────────────────────────────────────────────────────
+  // "FIGHT!" intro
+  if(t>1.8 && t<3.0){
+    const p = ease.outEl(prog(t,1.8,2.3));
+    const a = clamp(1-prog(t,2.5,3.0)*3,0,1);
+    drawBigText(ctx,'FIGHT!',W/2,H*.38,p,a,'#ff4500','#ffd700');
+  }
+
+  // "HIT!" on each hit
+  for(const [ht,hx,hy] of hits){
+    const dt2 = t - ht;
+    if(dt2>0 && dt2<.5){
+      const hprog = ease.outEl(clamp(dt2/.2,0,1));
+      const ha = clamp(1-dt2/.5,0,1);
+      drawBigText(ctx,'HIT!',hx, hy-60, hprog*.6, ha, '#ff4500','#ff0');
+    }
+  }
+
+  // "K.O.!" pig down
+  if(t>8.8 && t<11){
+    const p = ease.outEl(prog(t,8.8,9.3));
+    const a = clamp(1-prog(t,10.5,11),0,1);
+    drawBigText(ctx,'K.O.!',W/2, H*.35, p, a,'#ff0000','#ff6600');
+  }
+
+  // Victory title
+  if(t>9.5 && t<12){
+    const p = ease.outEl(prog(t,9.5,10.2));
+    const a = clamp(1-prog(t,11.5,12),0,1);
+    drawBigText(ctx,'🐯 HỔ VƯƠNG THẮNG!',W/2, H*.38, p*.8, a,'#fbbf24','#f97316');
+  }
+
+  // Screen flash on KO
+  if(t>8.4 && t<8.7){
+    const fp = 1-prog(t,8.4,8.7);
+    ctx.fillStyle = `rgba(255,255,255,${fp*.7})`;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  // HUD on top
+  drawHUD(t, tigerHP, pigHP);
+
+  ctx.restore(); // camera shake
+}
+
+// ── seek2mp4 interface ────────────────────────────────────────────────────────
+window.__fx = { fps: FPS, duration: DURATION };
+window.seek = function(t) { render(t); };
+render(0);
+</script>
+</body>
+</html>
